@@ -56,6 +56,19 @@ would mean approving a version string and little else.
 One consequence: because nothing gates the tag, abandoning a release leaves a tag and a
 prerelease behind. Delete them, or fix forward with a patch version — usually cleaner.
 
+## Resuming a release that already tagged
+
+A release that aborted after the tag leaves a tag and a prerelease behind. Dispatching again with
+`resume: true` (passed to `common-release-tag.yml`) reuses them instead of failing, provided the tag points at the
+commit being released and the release is still a prerelease. A tag on any other commit, or an already published
+release, still fails: that is a conflict, not a resume. A caller exposes this as a `resume` dispatch input.
+
+`resume` only reaches the tag job. `common-release-prepare.yml` rejects an existing tag unconditionally ("Check tag
+does not already exist"), even when `force: true` supplies the original version, and it is the job that uploads
+the `release-notes` artifact the tag job reads. So a fresh dispatch of a caller that runs prepare first still
+fails before it gets to resume; a caller has to skip or adapt prepare, and supply the notes artifact itself,
+for resume to be usable.
+
 ## Why a prerelease and not a draft
 
 Both hide a release from `/releases/latest`. But a draft's assets are not readable
