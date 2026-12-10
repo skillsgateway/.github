@@ -34,6 +34,13 @@ on:
         required: false
         type: string
         default: ""
+      resume:
+        description: >
+          Resume a release that already tagged: reuse the existing tag, if it points at
+          the commit being released, and the existing prerelease, instead of failing.
+        required: false
+        type: boolean
+        default: false
     outputs:
       url:
         description: "URL of the created prerelease."
@@ -78,20 +85,38 @@ jobs:
       # can appear in the meantime -- including from a concurrent release of the
       # same version. Re-checked here so the collision is an error rather than a
       # `gh release create` against someone else's tag.
+      #
+      # With `resume`, an existing tag is accepted only when it points at the commit
+      # being released. One that points elsewhere is a genuine conflict, not a resume.
       - name: Check tag does not already exist
+        id: check-tag
         env:
           VERSION: ${{ inputs.version }}
+          RESUME: ${{ inputs.resume }}
         run: |
-          if git rev-parse "$VERSION" > /dev/null 2>&1; then
+          if ! git rev-parse "refs/tags/$VERSION" > /dev/null 2>&1; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$RESUME" != "true" ]; then
             echo "::error::Tag '$VERSION' already exists"
             exit 1
           fi
+          TAGGED=$(git rev-parse "refs/tags/$VERSION^{commit}")
+          HEAD_SHA=$(git rev-parse HEAD)
+          if [ "$TAGGED" != "$HEAD_SHA" ]; then
+            echo "::error::Tag '$VERSION' points at $TAGGED, not at the commit being released ($HEAD_SHA); not resuming"
+            exit 1
+          fi
+          echo "Resuming: tag '$VERSION' already points at $HEAD_SHA"
+          echo "exists=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@v8.0.2
         with:
           name: release-notes
 
       - name: Create and push the tag
+        if: steps.check-tag.outputs.exists != 'true'
         env:
           VERSION: ${{ inputs.version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -112,14 +137,26 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
+          TAG_EXISTS: ${{ steps.check-tag.outputs.exists }}
         run: |
-          URL=$(gh release create "$VERSION" \
-            --title "$VERSION" \
-            --notes-file NOTES.md \
-            --prerelease)
+          URL=""
+          if [ "$TAG_EXISTS" = "true" ] && gh release view "$VERSION" > /dev/null 2>&1; then
+            # Reuse only a prerelease. A published release is past the point of resuming.
+            if [ "$(gh release view "$VERSION" --json isPrerelease --jq .isPrerelease)" != "true" ]; then
+              echo "::error::Release '$VERSION' exists and is not a prerelease; not resuming"
+              exit 1
+            fi
+            URL=$(gh release view "$VERSION" --json url --jq .url)
+            echo "Resuming: reusing the existing prerelease $URL"
+          else
+            URL=$(gh release create "$VERSION" \
+              --title "$VERSION" \
+              --notes-file NOTES.md \
+              --prerelease)
+          fi
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           {
-            echo "### Prerelease created"
+            echo "### Prerelease ready"
             echo ""
             echo "\`$VERSION\` — $URL"
             echo ""
