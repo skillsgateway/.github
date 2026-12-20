@@ -36,6 +36,9 @@ commit_parsers = [
   { message = "^[a-z]+\\(build\\)", skip = true },
 
   { message = "^security", group = "<!-- 0 -->Security" },
+  # Renovate's titles, whatever type it gave them (`fix(npm)`, `chore(...)`):
+  # matched on the title, so `chore(): lock file maintenance` is caught.
+  { message = "^(fix|chore)(\\([^)]*\\))?: (update .+ (to|monorepo)|update dependenc|pin |lock file maintenance)", group = "<!-- 9 -->Dependencies" },
   { message = "^feat", group = "<!-- 1 -->Features" },
   { message = "^fix", group = "<!-- 2 -->Bug Fixes" },
   { message = "^perf", group = "<!-- 3 -->Performance" },
